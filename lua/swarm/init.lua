@@ -247,57 +247,141 @@ end
 
 function steps.location(st, next_step, prev_step)
   local location = require("swarm.location")
-  local items = location.items()
+  local data = location.load()
   local folder = glyph(0xf07b, "")
+  local lead = "  " .. folder .. "  "
+  local MAX = 80 -- rows shown while searching
+  local TAGS = { ["Current directory"] = "here", Recent = "recent", ["Project directories"] = "projects", Zoxide = "zoxide" }
+
+  local cache = {}
+  local function children(dir, hidden)
+    local key = dir .. (hidden and "\0" or "")
+    cache[key] = cache[key] or location.children(dir, hidden)
+    return cache[key]
+  end
+
+  -- "~/code/" style query for a folder.
+  local function as_query(path)
+    local q = short(path)
+    return q:sub(-1) == "/" and q or (q .. "/")
+  end
+
+  -- A full-path row: "use this folder" / "will be created".
+  local function target_row(path, note, note_hl)
+    return picker.row({
+      { "  " },
+      { glyph(0xf07c, ">"), "SwarmPath" },
+      { "  " },
+      { picker.truncate_left(short(path), picker.width() - dw(note) - 10), "SwarmPath" },
+    }, { value = { path = path, target = true }, right = { { note, note_hl } } })
+  end
+
+  local function browse_rows(q)
+    local dir, frag = location.browse(q)
+    local rows = { picker.blank() }
+    if not dir or vim.fn.isdirectory(dir) == 0 then
+      rows[#rows + 1] = target_row(location.typed(q), "will be created", "SwarmWarn")
+      return rows
+    end
+    if frag == "" then
+      rows[#rows + 1] = target_row(dir, "use this folder", "SwarmMuted")
+    end
+    local hidden = config.options.show_hidden or frag:sub(1, 1) == "."
+    local items = {}
+    for _, name in ipairs(children(dir, hidden)) do
+      items[#items + 1] = { name = name, search = name }
+    end
+    local matches = picker.fuzzy(items, frag)
+    if frag == "" and #matches > 0 then
+      rows[#rows + 1] = picker.blank()
+    end
+    local exact = false
+    for i = 1, math.min(#matches, MAX) do
+      local name = matches[i].item.name
+      exact = exact or name == frag
+      rows[#rows + 1] = picker.row({
+        { "  " },
+        { folder, "SwarmPath" },
+        { "  " },
+        { name, "SwarmText" },
+        { "/", "SwarmMuted" },
+      }, {
+        value = { path = (dir == "/" and "" or dir) .. "/" .. name },
+        match = picker.match_ranges(name, matches[i].pos, #lead),
+      })
+    end
+    if frag ~= "" and not exact then
+      if #matches > 0 then
+        rows[#rows + 1] = picker.blank()
+      end
+      rows[#rows + 1] = target_row(location.typed(q), "will be created", "SwarmWarn")
+    end
+    return rows
+  end
+
+  local function path_row(it, pos, tag)
+    local right = tag and { { TAGS[it.group] or "", "SwarmMuted" } } or nil
+    local room = picker.width() - dw(lead) - (tag and 12 or 1)
+    local shown = picker.truncate_left(it.display, room)
+    -- Match positions only line up when nothing was cut.
+    local match = shown == it.display and picker.match_ranges(it.display, pos, #lead) or nil
+    return picker.row({
+      { "  " },
+      { folder, "SwarmPath" },
+      { "  " },
+      { shown, "SwarmText" },
+    }, {
+      value = { path = it.path },
+      right = right,
+      selected = not tag and st.location == it.path,
+      match = match,
+    })
+  end
+
   picker.open({
     title = st.template.name,
     placeholder = "Search, or type a path (~/…, /…, ./…)",
     crumbs = crumbs(st),
-    footer = FOOTER,
+    footer = "<CR> select · <Tab> into folder · <S-Tab> up · <Esc> close",
     source = function(q)
-      local rows = {}
-      local typed = location.typed(q)
-      if typed then
-        local exists = vim.fn.isdirectory(typed) == 1
-        rows[#rows + 1] = picker.blank()
-        rows[#rows + 1] = picker.row({
-          { "  " },
-          { glyph(0xf07c, ">"), "SwarmPath" },
-          { "  " },
-          { picker.truncate_left(short(typed), picker.width() - 24), "SwarmPath" },
-        }, {
-          value = typed,
-          right = { { exists and "use this folder" or "will be created", exists and "SwarmMuted" or "SwarmWarn" } },
-        })
-        return rows
+      if location.typed(q) then
+        return browse_rows(q)
       end
       if q == "" then
-        rows[#rows + 1] = picker.blank()
+        local rows = { picker.blank() }
+        vim.list_extend(rows, picker.grouped(picker.fuzzy(data.idle, ""), "", path_row))
+        return rows
       end
-      vim.list_extend(
-        rows,
-        picker.grouped(picker.fuzzy(items, q), q, function(it, pos)
-          local room = picker.width() - dw("  " .. folder .. "  ") - 1
-          local shown = picker.truncate_left(it.display, room)
-          -- Match positions only line up when nothing was cut.
-          local match = shown == it.display and picker.match_ranges(it.display, pos, #("  " .. folder .. "  ")) or nil
-          return picker.row({
-            { "  " },
-            { folder, "SwarmPath" },
-            { "  " },
-            { shown, "SwarmText" },
-          }, {
-            value = it.path,
-            selected = q == "" and st.location == it.path,
-            match = match,
-          })
-        end)
-      )
+      local rows = {}
+      local matches = picker.fuzzy(data.all, q)
+      for i = 1, math.min(#matches, MAX) do
+        rows[#rows + 1] = path_row(matches[i].item, matches[i].pos, true)
+      end
       return rows
     end,
+    on_tab = function(row, q, delta)
+      if delta > 0 then
+        local path = row and row.value and row.value.path
+        if path and not row.value.target and vim.fn.isdirectory(path) == 1 then
+          picker.set_query(as_query(path))
+        end
+        return true
+      end
+      -- <S-Tab>: clear what's typed after the last /, then go up a folder.
+      local dir, frag = location.browse(q)
+      if not dir then
+        return false
+      end
+      if frag ~= "" then
+        picker.set_query(as_query(dir))
+      elseif dir ~= "/" then
+        picker.set_query(as_query(vim.fs.dirname(dir)))
+      end
+      return true
+    end,
     on_submit = function(row)
-      if row then
-        st.location = row.value
+      if row and row.value then
+        st.location = row.value.path
         next_step()
       end
     end,

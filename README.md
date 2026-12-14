@@ -35,7 +35,9 @@ You don't have to call `setup()`. The `:Swarm` command is always available. Swar
 
 The steps are: **template → variant** (if the template has variants) **→ package manager** (JavaScript templates, when more than one is installed) **→ location → name**. The name step shows the full path and the exact commands that will run.
 
-The location step lists the current directory, locations you used recently, your `project_dirs` and zoxide's top directories. To use any other folder, type a path starting with `~/`, `/` or `./`; it is created if it doesn't exist.
+The location step starts with the current directory, locations you used recently, your `project_dirs` and zoxide's top directories. Typing searches all of those, plus every zoxide directory and the folders inside your `project_dirs`.
+
+To go anywhere else, type a path starting with `~/`, `/` or `./` and browse it like path completion. `~/code/` lists the folders in `~/code`, and anything after the last `/` filters them. `<Tab>` goes into the highlighted folder (from any row, not just typed paths) and `<S-Tab>` goes up. A path that doesn't exist yet is offered as "will be created". Dot folders are hidden unless you type a `.` or set `show_hidden = true`.
 
 Keys in the picker:
 
@@ -44,7 +46,7 @@ Keys in the picker:
 | type | Fuzzy filter |
 | `<CR>` | Select |
 | `<Down>` `<Up>` / `<C-n>` `<C-p>` / `<C-j>` `<C-k>` | Move |
-| `<Tab>` / `<S-Tab>` | Jump to the next / previous group |
+| `<Tab>` / `<S-Tab>` | Jump to the next / previous group. In the location step: into the highlighted folder / up a folder |
 | `<BS>` on an empty input | Back a step |
 | `<Esc>` / `<C-c>` | Close |
 
@@ -78,8 +80,11 @@ These are the defaults:
 require("swarm").setup({
   -- Offered as locations (only the ones that exist).
   project_dirs = { "~/code", "~/projects", "~/dev", "~/src" },
-  -- How many zoxide directories to offer (0 or false to disable).
+  -- Zoxide directories listed before you type; all are searched once you do
+  -- (0 or false to leave zoxide out).
   zoxide = 8,
+  -- Include dot folders (~/.config/…) from zoxide and when browsing.
+  show_hidden = false,
   -- How many recently used locations to remember.
   history = 5,
   -- "ask", or always use one of "bun", "pnpm", "npm", "yarn".

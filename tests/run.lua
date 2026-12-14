@@ -230,13 +230,63 @@ history.add(tmp .. "/taken", nil, 5)
 history.add(tmp, "pnpm", 5)
 check("history order + dedupe", history.read().locations, { tmp, tmp .. "/taken" })
 check("history pm", history.read().pm, "pnpm")
-local groups = {}
-for _, it in ipairs(location.items()) do
-  groups[#groups + 1] = it.group .. ":" .. vim.fn.fnamemodify(it.path, ":t")
+local function names(list)
+  local out = {}
+  for _, it in ipairs(list) do
+    out[#out + 1] = it.group .. ":" .. it.path:sub(#tmp + 2)
+  end
+  return out
 end
 local cwd_name = vim.fn.fnamemodify(vim.fn.getcwd(), ":t")
-check("location items", groups, { "Current directory:" .. cwd_name, "Recent:tmp", "Recent:taken" })
+local loaded = location.load()
+check("idle locations", #loaded.idle, 3)
+check("idle cwd first", loaded.idle[1].group .. ":" .. vim.fn.fnamemodify(loaded.idle[1].path, ":t"), "Current directory:" .. cwd_name)
+check("idle recent", names({ loaded.idle[2], loaded.idle[3] }), { "Recent:", "Recent:taken" })
+
+-- A fake zoxide, and folders inside a project directory.
+local proj = tmp .. "/proj"
+for _, d in ipairs({ "proj/alpha", "proj/beta", "proj/.dot", "z1", "z2", "z3", ".cfg/zh" }) do
+  vim.fn.mkdir(tmp .. "/" .. d, "p")
+end
+vim.fn.mkdir(tmp .. "/bin", "p")
+vim.fn.writefile({
+  "#!/bin/sh",
+  "printf '%s\\n' " .. table.concat({ tmp .. "/.cfg/zh", tmp .. "/z1", tmp .. "/z2", tmp .. "/z3", proj }, " "),
+}, tmp .. "/bin/zoxide")
+vim.uv.fs_chmod(tmp .. "/bin/zoxide", tonumber("755", 8))
+local path_env = vim.env.PATH
+vim.env.PATH = tmp .. "/bin:" .. path_env
+config.setup({ project_dirs = { proj }, zoxide = 2, history = 0 })
+vim.fn.delete(tmp .. "/data", "rf")
+loaded = location.load()
+local idle = names(loaded.idle)
+table.remove(idle, 1) -- cwd
+check("idle: project dirs, then top zoxide without dot folders", idle, { "Project directories:proj", "Zoxide:z1", "Zoxide:z2" })
+local all = names(loaded.all)
+table.remove(all, 1)
+check("search: all zoxide, then folders inside project dirs", all, {
+  "Project directories:proj",
+  "Zoxide:z1",
+  "Zoxide:z2",
+  "Zoxide:z3",
+  "Project directories:proj/alpha",
+  "Project directories:proj/beta",
+})
+config.setup({ project_dirs = {}, zoxide = 8, show_hidden = true })
+check("show_hidden keeps dot folders", names(location.load().all)[2], "Zoxide:.cfg/zh")
+config.setup({ project_dirs = {}, zoxide = 0 })
+check("zoxide off", #location.load().all, 1)
+vim.env.PATH = path_env
 config.setup({})
+
+check("children sorted, no dot folders", location.children(proj), { "alpha", "beta" })
+check("children with hidden", location.children(proj, true), { ".dot", "alpha", "beta" })
+check("browse folder", { location.browse(proj .. "/") }, { proj, "" })
+check("browse fragment", { location.browse(proj .. "/al") }, { proj, "al" })
+check("browse ~", { location.browse("~") }, { vim.fs.normalize(vim.env.HOME), "" })
+check("browse root", { location.browse("/") }, { "/", "" })
+check("browse not a path", { location.browse("code") }, { nil, "" })
+check("is_hidden", { location.is_hidden("/a/.b/c"), location.is_hidden("/a/b.c") }, { true, false })
 
 -- Picker helpers -------------------------------------------------------------
 local items = { { search = "Next.js", group = "Web" }, { search = "Vite", group = "Web" }, { search = "Rust", group = "Lang" } }

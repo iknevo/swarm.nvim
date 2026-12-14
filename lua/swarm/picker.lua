@@ -20,6 +20,7 @@ local dw = vim.fn.strdisplaywidth
 ---@field source fun(query: string): table[] rows
 ---@field on_submit fun(row: table|nil, query: string)
 ---@field on_back fun()|nil
+---@field on_tab fun(row: table|nil, query: string, delta: integer): boolean|nil return true if handled
 
 local S = {} -- { input_buf, input_win, list_buf, list_win, spec, rows, sel, prev_win }
 
@@ -461,6 +462,18 @@ local function jump(delta)
   place_cursor()
 end
 
+-- <Tab>/<S-Tab>: the step's own handler first (e.g. open a folder), else
+-- jump between groups.
+local function tab(delta)
+  if S.rendered ~= query() then
+    render()
+  end
+  if S.spec.on_tab and S.spec.on_tab(S.sel and S.rows[S.sel] or nil, query(), delta) then
+    return
+  end
+  jump(delta)
+end
+
 local function submit()
   -- TextChangedI waits for typeahead, so fast typing + <CR> can get here first.
   if S.rendered ~= query() then
@@ -506,10 +519,10 @@ local function setup_input(buf)
     end)
   end
   map({ "i", "n" }, "<Tab>", function()
-    jump(1)
+    tab(1)
   end)
   map({ "i", "n" }, "<S-Tab>", function()
-    jump(-1)
+    tab(-1)
   end)
   map({ "i", "n" }, "<C-c>", cancel)
   map("i", "<Esc>", cancel)
@@ -582,6 +595,16 @@ function M.open(spec)
   api.nvim_set_current_win(S.input_win)
   api.nvim_win_set_cursor(S.input_win, { 1, #q })
   vim.cmd("startinsert!")
+  render()
+end
+
+--- Replaces the input text (cursor at the end) and refreshes the list.
+function M.set_query(q)
+  if not M.is_open() then
+    return
+  end
+  api.nvim_buf_set_lines(S.input_buf, 0, -1, false, { q })
+  api.nvim_win_set_cursor(S.input_win, { 1, #q })
   render()
 end
 

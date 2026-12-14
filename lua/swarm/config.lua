@@ -4,8 +4,11 @@ local M = {}
 M.defaults = {
   -- Offered as locations in the picker (only the ones that exist are shown).
   project_dirs = { "~/code", "~/projects", "~/dev", "~/src" },
-  -- How many zoxide directories to offer (0 or false to disable).
+  -- How many zoxide directories to list before you type; all of them are
+  -- searched once you do (0 or false to leave zoxide out).
   zoxide = 8,
+  -- Include dot folders (~/.config/…) from zoxide and when browsing.
+  show_hidden = false,
   -- How many locations you used recently to remember and offer first.
   history = 5,
   -- "ask" (only installed ones are offered), or one of "bun", "pnpm", "npm", "yarn".
