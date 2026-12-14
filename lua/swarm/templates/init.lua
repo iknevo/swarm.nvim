@@ -132,6 +132,20 @@ function M.get(id)
   end
 end
 
+--- The template's own fixed location, if it has one (`location` field: a
+--- path, or function(answers) returning one).
+---@return string|nil absolute path
+function M.location(t, answers)
+  local loc = t.location
+  if type(loc) == "function" then
+    loc = loc(answers or {})
+  end
+  if type(loc) ~= "string" or loc == "" then
+    return nil
+  end
+  return require("swarm.project").expand(loc)
+end
+
 --- Executables the template needs that aren't installed.
 ---@return string[]
 function M.missing(t)

@@ -77,7 +77,7 @@ local function after_create(p)
 end
 
 --- Creates a project without the pickers.
----@param o { template: string|table, variant?: string, location: string, name: string, pm?: string, answers?: table, github?: string|false }
+---@param o { template: string|table, variant?: string, location?: string, name: string, pm?: string, answers?: table, github?: string|false }
 ---@param on_back fun()|nil called when a failed run is sent "back"
 function M.create(o, on_back)
   local t = type(o.template) == "table" and o.template or templates.get(o.template)
@@ -92,7 +92,11 @@ function M.create(o, on_back)
     notify("gh isn't installed, so no GitHub repository will be created", vim.log.levels.WARN)
     github = false
   end
-  local p = project.new(vim.tbl_extend("force", o, { template = t, github = github }))
+  local location = o.location or templates.location(t, o.answers)
+  if not location then
+    return notify("no location given", vim.log.levels.ERROR)
+  end
+  local p = project.new(vim.tbl_extend("force", o, { template = t, github = github, location = location }))
   if t.uses_pm and not p.pm then
     p.pm = (config.options.package_manager ~= "ask" and config.options.package_manager) or pm.installed()[1]
   end
@@ -577,8 +581,17 @@ function steps.name(st, next_step, prev_step)
         end
       else
         local files = project.field(p, "files")
-        local n = type(files) == "table" and vim.tbl_count(files) or 0
-        local what = n > 0 and ("writes %d file%s"):format(n, n == 1 and "" or "s") or "copies the template"
+        local what
+        if type(files) == "table" and next(files) then
+          local n = vim.tbl_count(files)
+          what = ("writes %d file%s"):format(n, n == 1 and "" or "s")
+        elseif type(files) == "function" then
+          what = "writes the template's files"
+        elseif t.source then
+          what = "copies " .. short(require("swarm.project").expand(t.source))
+        else
+          what = "creates the folder"
+        end
         rows[#rows + 1] = picker.info({ { "  " .. what, "SwarmMuted" } })
       end
       if st.github then
@@ -628,7 +641,13 @@ local function plan(st)
       list[#list + 1] = { kind = "pm" }
     end
   end
-  list[#list + 1] = { kind = "location" }
+  -- A template with its own `location` (e.g. a themes folder) skips the step.
+  local fixed_location = templates.location(t, st.answers)
+  if fixed_location then
+    st.location = fixed_location
+  else
+    list[#list + 1] = { kind = "location" }
+  end
   list[#list + 1] = { kind = "name" }
   return list
 end

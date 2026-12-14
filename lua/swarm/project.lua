@@ -79,6 +79,12 @@ function M.new(o)
   p.x = function(pkg, ...)
     return pm.x(p.pm or "npm", pkg, ...)
   end
+  -- Adds dependencies inside the project: p.add({ "three" }), p.add({ "@types/three" }, true)
+  p.add = function(packages, dev)
+    local argv = pm.add(p.pm or "npm", packages, dev)
+    argv.cwd = p.path
+    return argv
+  end
   return p
 end
 
@@ -122,6 +128,22 @@ M.NAME_RULES = {
     end
     if name:find("^[%._%-]") or name:find("[%._%-]$") then
       return "Python project names must start and end with a letter or digit"
+    end
+  end,
+  dart = function(name)
+    if not name:find("^[%l_][%l%d_]*$") then
+      return "Dart package names use lowercase letters, digits and _ (my_app)"
+    end
+    local reserved = {
+      ["abstract"] = 1, ["as"] = 1, ["assert"] = 1, ["async"] = 1, ["await"] = 1, ["break"] = 1, ["case"] = 1,
+      ["catch"] = 1, ["class"] = 1, ["const"] = 1, ["continue"] = 1, ["default"] = 1, ["do"] = 1, ["else"] = 1,
+      ["enum"] = 1, ["export"] = 1, ["extends"] = 1, ["false"] = 1, ["final"] = 1, ["finally"] = 1, ["for"] = 1,
+      ["if"] = 1, ["import"] = 1, ["in"] = 1, ["is"] = 1, ["library"] = 1, ["new"] = 1, ["null"] = 1,
+      ["return"] = 1, ["super"] = 1, ["switch"] = 1, ["this"] = 1, ["throw"] = 1, ["true"] = 1, ["try"] = 1,
+      ["var"] = 1, ["void"] = 1, ["while"] = 1, ["with"] = 1, ["flutter"] = 1, ["test"] = 1,
+    }
+    if reserved[name] then
+      return ("%q is reserved in Dart"):format(name)
     end
   end,
   go = function(name)

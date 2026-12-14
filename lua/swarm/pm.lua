@@ -34,4 +34,18 @@ function M.x(pm, pkg, ...)
   return argv
 end
 
+--- The command that adds dependencies: `bun add`, `npm install`…
+---@param pm string
+---@param packages string[]
+---@param dev boolean|nil as devDependencies
+---@return string[]
+function M.add(pm, packages, dev)
+  local argv = { pm, pm == "npm" and "install" or "add" }
+  if dev then
+    argv[#argv + 1] = pm == "bun" and "--dev" or "-D"
+  end
+  vim.list_extend(argv, packages)
+  return argv
+end
+
 return M
