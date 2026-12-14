@@ -6,6 +6,7 @@ local M = {}
 M.BUILTIN_MODULES = {
   "swarm.templates.web",
   "swarm.templates.backend",
+  "swarm.templates.apps",
   "swarm.templates.languages",
   "swarm.templates.neovim",
   "swarm.templates.other",

@@ -7,6 +7,7 @@ return {
     color = "#dea584",
     desc = "cargo new",
     requires = { "cargo" },
+    name_rule = "cargo",
     default_name = "my-crate",
     variants = {
       { id = "bin", name = "Binary", desc = "cargo new", open = { "src/main.rs" } },
@@ -28,6 +29,7 @@ return {
     color = "#00add8",
     desc = "go mod init + main.go",
     requires = { "go" },
+    name_rule = "go",
     default_name = "my-app",
     -- Prepended to the name for the module path, e.g. "github.com/you/".
     module_prefix = "",
@@ -56,6 +58,7 @@ func main() {
     color = "#ffd43b",
     desc = "uv init",
     requires = { "uv" },
+    name_rule = "python",
     default_name = "my-project",
     variants = {
       { id = "app", name = "App", desc = "uv init: a script with main.py", open = { "main.py" } },

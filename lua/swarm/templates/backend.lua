@@ -27,4 +27,35 @@ return {
     end,
     open = { "src/app.controller.ts", "src/main.ts" },
   },
+  {
+    id = "fastapi",
+    name = "FastAPI",
+    category = "Backend",
+    icon = 0xf0e7,
+    color = "#009688",
+    desc = "Python API with uv (run: uv run fastapi dev)",
+    requires = { "uv" },
+    name_rule = "python",
+    default_name = "my-api",
+    cmd = function(p)
+      return {
+        { "uv", "init", p.name },
+        { "uv", "add", "fastapi[standard]", cwd = p.path },
+      }
+    end,
+    -- Replaces the main.py that `uv init` writes.
+    files = {
+      ["main.py"] = [[
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.get("/")
+def root():
+    return {"message": "Hello from {{name}}"}
+]],
+    },
+    open = "main.py",
+  },
 }

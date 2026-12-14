@@ -70,4 +70,60 @@ return {
     end,
     open = { "src/pages/index.astro" },
   },
+  {
+    id = "react-router",
+    name = "React Router",
+    category = "Web",
+    icon = 0xf126,
+    color = "#f44250",
+    desc = "Framework mode (formerly Remix)",
+    uses_pm = true,
+    default_name = "my-app",
+    cmd = function(p)
+      return p.x("create-react-router@latest", p.name, "--package-manager", p.pm)
+    end,
+    open = { "app/routes/home.tsx", "app/root.tsx" },
+  },
+  {
+    id = "tanstack-start",
+    name = "TanStack Start",
+    category = "Web",
+    icon = 0xf005,
+    color = "#eab308",
+    desc = "Full-stack React or Solid on TanStack Router",
+    uses_pm = true,
+    default_name = "my-app",
+    cmd = function(p)
+      return p.x("@tanstack/cli@latest", "create", p.name, "--package-manager", p.pm)
+    end,
+    open = { "src/routes/index.tsx", "src/routes/__root.tsx" },
+  },
+  {
+    id = "nuxt",
+    name = "Nuxt",
+    category = "Web",
+    icon = 0xf0844,
+    color = "#00dc82",
+    desc = "Vue framework",
+    uses_pm = true,
+    default_name = "my-app",
+    cmd = function(p)
+      return p.x("create-nuxt@latest", p.name, "--packageManager=" .. p.pm)
+    end,
+    open = { "app/app.vue", "app.vue" },
+  },
+  {
+    id = "t3",
+    name = "T3 App",
+    category = "Web",
+    icon = 0xf1b3,
+    color = "#a855f7",
+    desc = "Next.js with tRPC, Drizzle or Prisma, auth",
+    uses_pm = true,
+    default_name = "my-app",
+    cmd = function(p)
+      return p.x("create-t3-app@latest", p.name)
+    end,
+    open = { "src/app/page.tsx", "src/pages/index.tsx" },
+  },
 }
