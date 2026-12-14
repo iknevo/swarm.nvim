@@ -2,7 +2,8 @@
 local root = vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(vim.fn.fnamemodify(arg[0], ":p"))))
 vim.opt.rtp:prepend(root)
 
-local tmp = root .. "/tests/tmp"
+-- Outside this repository: projects inside a git work tree don't get `git init`.
+local tmp = vim.fs.normalize(vim.uv.fs_realpath(vim.fn.fnamemodify(vim.fn.tempname(), ":h")) .. "/swarm-tests-" .. vim.fn.getpid())
 vim.fn.delete(tmp, "rf")
 vim.fn.mkdir(tmp, "p")
 -- Keep history out of the real data dir.
@@ -38,17 +39,27 @@ local function read(path)
   return s
 end
 
+-- Runs commands one after another, like the runner but without a terminal.
+local function run_commands(p)
+  for _, argv in ipairs(project.commands(p)) do
+    local cmd = vim.deepcopy(argv)
+    cmd.cwd = nil
+    local res = vim.system(cmd, { cwd = argv.cwd or p.cwd, text = true }):wait()
+    if res.code ~= 0 then
+      return res.code, (res.stdout or "") .. (res.stderr or "")
+    end
+  end
+  return 0
+end
+
 -- Runs a project end to end without the UI.
 local function create(o)
   local t = assert(templates.get(o.template), "no template " .. o.template)
   local p = project.new(vim.tbl_extend("force", o, { template = t, location = o.location or tmp }))
   project.prepare(p)
-  local script = project.script(p)
-  if script then
-    local res = vim.system({ "sh", "-c", script }, { cwd = p.location, text = true }):wait()
-    if res.code ~= 0 then
-      error(("%s failed: %s%s"):format(o.template, res.stdout or "", res.stderr or ""))
-    end
+  local code, out = run_commands(p)
+  if code ~= 0 then
+    error(("%s failed: %s"):format(o.template, out))
   end
   project.finish(p)
   return p
@@ -63,7 +74,14 @@ local ids = {}
 for _, t in ipairs(templates.list()) do
   ids[#ids + 1] = t.id
 end
-check("builtin ids", ids, { "next", "vite", "sveltekit", "astro", "hono", "nest", "rust", "go", "python", "nvim-plugin", "empty" })
+check("builtin ids", ids, {
+  "next", "vite", "sveltekit", "astro", "react-router", "tanstack-start", "nuxt", "t3",
+  "hono", "nest", "fastapi",
+  "expo", "tauri", "ratatui",
+  "rust", "go", "python",
+  "nvim-plugin",
+  "slidev", "github", "empty",
+})
 check("creates_dir default (cmd)", templates.get("next").creates_dir, true)
 check("creates_dir default (files)", templates.get("empty").creates_dir, false)
 check("creates_dir explicit", templates.get("go").creates_dir, false)
@@ -87,7 +105,8 @@ ids = {}
 for _, t in ipairs(list) do
   ids[#ids + 1] = t.id
 end
-check("disable + add, grouped by category", ids, { "next", "vite", "sveltekit", "mine", "hono", "rust", "go", "python", "nvim-plugin", "empty" })
+check("disable + add, grouped by category", { ids[1], ids[2], ids[3], ids[4], ids[8], ids[9] }, { "next", "vite", "sveltekit", "react-router", "mine", "hono" })
+check("disabled are gone", vim.tbl_contains(ids, "nest") or vim.tbl_contains(ids, "astro"), false)
 check("override merges onto builtin", templates.get("next").args, { "--yes" })
 check("override keeps builtin fields", templates.get("next").name, "Next.js")
 check("invalid template warns", warned ~= nil and warned:find("broken", 1, true) ~= nil, true)
@@ -114,6 +133,21 @@ check("name non-empty dir", project.validate_name("taken", tmp), "Already exists
 check("name empty dir ok", project.validate_name("emptydir", tmp), nil)
 check("name capitals for npm", project.validate_name("Bad", tmp, templates.get("next")), "npm package names can't contain capital letters")
 check("name capitals elsewhere", project.validate_name("Bad", tmp, templates.get("rust")), nil)
+check("npm leading underscore", project.validate_name("_x", tmp, templates.get("vite")), "npm package names can't start with . or _")
+check("npm odd characters", project.validate_name("a@b", tmp, templates.get("vite")), "npm package names can only contain a-z, 0-9, - . _")
+check("npm ok", project.validate_name("my-app.v2", tmp, templates.get("vite")), nil)
+check("cargo digit", project.validate_name("9lives", tmp, templates.get("rust")), "Crate names can't start with a digit")
+check("cargo dot", project.validate_name("a.b", tmp, templates.get("rust")), "Crate names can only contain letters, digits, - and _")
+check("python edge", project.validate_name("pkg-", tmp, templates.get("python")), "Python project names must start and end with a letter or digit")
+check("python ok", project.validate_name("my_pkg.core", tmp, templates.get("fastapi")), nil)
+check("go characters", project.validate_name("a+b", tmp, templates.get("go")), "Go module names can only contain letters, digits, - . _ ~")
+check("no rule for plain templates", project.validate_name("Any.Name_1", tmp, templates.get("empty")), nil)
+config.setup({ templates = { { id = "strict", name = "S", files = {}, name_rule = function(n)
+  return n ~= "only" and "must be 'only'" or nil
+end } } })
+check("custom name rule", project.validate_name("x", tmp, templates.get("strict")), "must be 'only'")
+check("custom name rule ok", project.validate_name("only", tmp, templates.get("strict")), nil)
+config.setup({})
 check("name file", project.validate_name("afile", tmp), "A file with this name already exists")
 
 check("expand ~", project.expand("~/x/"), vim.fs.normalize(vim.env.HOME) .. "/x")
@@ -155,8 +189,18 @@ check("cwd when the command creates the folder", project.new({ template = templa
 check("cwd when it doesn't", project.new({ template = templates.get("go"), name = "a", location = "/l" }).cwd, "/l/a")
 check("display quotes", project.display({ "echo", "a b", "c" }), "echo 'a b' c")
 
-local script = project.script(project.new({ template = templates.get("rust"), name = "it's", location = "/l" }))
-check("script quotes args", script:find("'it'\\''s'", 1, true) ~= nil, true)
+check("repo url shorthand", project.repo_url("you/thing"), "https://github.com/you/thing.git")
+check("repo url .git", project.repo_url(" you/thing.git "), "https://github.com/you/thing.git")
+check("repo url full", project.repo_url("git@github.com:you/thing.git"), "git@github.com:you/thing.git")
+local gh_t = templates.get("github")
+check("github clone command", project.commands(project.new({ template = gh_t, name = "x", location = "/l", answers = { repo = "you/thing" } })), {
+  { "git", "clone", "--depth", "1", "https://github.com/you/thing.git", "x" },
+})
+check("github default name", gh_t.default_name({ repo = "https://github.com/you/cool-thing.git" }), "cool-thing")
+check("github default name shorthand", gh_t.default_name({ repo = "you/cool/" }), "cool")
+local ask = gh_t.ask[1]
+check("github repo ok", { ask.validate("you/thing"), ask.validate("https://x.dev/r.git"), ask.validate("git@host:a/b") }, {})
+check("github repo bad", ask.validate("nonsense"), "Use user/repo or a git URL")
 
 -- Creating -------------------------------------------------------------------
 local e = create({ template = "empty", name = "plain" })
@@ -164,6 +208,24 @@ check("empty README", read(e.path .. "/README.md"), "# plain\n")
 check("empty open", e.open, "README.md")
 if vim.fn.executable("git") == 1 then
   check("empty git init", exists(e.path .. "/.git"), true)
+  -- Inside another repository: no nested repo.
+  local inner = create({ template = "empty", name = "inner", location = e.path })
+  check("no git init inside a repo", exists(inner.path .. "/.git"), false)
+  check("in_git_repo", { project.in_git_repo(e.path), project.in_git_repo(tmp) }, { true, false })
+  -- Publishing: an initial commit only when there is none.
+  local pub = project.new({ template = templates.get("empty"), name = "plain", location = tmp, github = "private" })
+  check("publish commands", project.publish_commands(pub), {
+    { "git", "add", "-A", cwd = e.path },
+    { "git", "commit", "-q", "-m", "Initial commit", cwd = e.path },
+    { "gh", "repo", "create", "plain", "--private", "--source", ".", "--push", cwd = e.path },
+  })
+  vim.system({ "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x" }, { cwd = e.path }):wait()
+  pub.github = "public"
+  check("publish with a commit already", project.publish_commands(pub), {
+    { "gh", "repo", "create", "plain", "--public", "--source", ".", "--push", cwd = e.path },
+  })
+  pub.github = false
+  check("publish off", project.publish_commands(pub), nil)
 end
 
 local np = create({ template = "nvim-plugin", name = "demo-thing.nvim" })
@@ -205,11 +267,15 @@ check("source open", lp.open, "src/my_copy.txt")
 config.setup({})
 
 -- A failing command and cleanup.
-config.setup({ templates = { { id = "fail", name = "Fail", cmd = { "sh", "-c", "mkdir {{name}} && exit 3" } } } })
+config.setup({ templates = {
+  { id = "fail", name = "Fail", cmd = { "sh", "-c", "mkdir {{name}} && exit 3" } },
+  { id = "ghost", name = "Ghost", cmd = { "true" } },
+  { id = "inside", name = "Inside", creates_dir = false, files = { ["seed.txt"] = "{{name}}" }, cmd = { "sh", "-c", "cat seed.txt > seen.txt" } },
+  { id = "over", name = "Over", cmd = { "sh", "-c", "mkdir {{name}} && echo old > {{name}}/a.txt" }, files = { ["a.txt"] = "new" } },
+} })
 local fp = project.new({ template = templates.get("fail"), name = "broken", location = tmp })
 project.prepare(fp)
-local fr = vim.system({ "sh", "-c", project.script(fp) }, { text = true }):wait()
-check("failing command exit code", fr.code, 3)
+check("failing command exit code", (run_commands(fp)), 3)
 check("project was new", fp.existed, false)
 local confirm = vim.fn.confirm
 vim.fn.confirm = function()
@@ -218,6 +284,20 @@ end
 project.cleanup(fp)
 vim.fn.confirm = confirm
 check("cleanup removed it", exists(fp.path), false)
+
+-- The commands "worked" but made no folder: an error, not an empty project.
+local ghost = project.new({ template = templates.get("ghost"), name = "nowhere", location = tmp })
+project.prepare(ghost)
+check("ghost commands succeed", (run_commands(ghost)), 0)
+local ok_finish, ghost_err = pcall(project.finish, ghost)
+check("missing folder is an error", { ok_finish, tostring(ghost_err):find("doesn't exist", 1, true) ~= nil }, { false, true })
+check("missing folder isn't created", exists(ghost.path), false)
+
+-- Files go in before commands that run inside the folder, after ones that create it.
+local inside = create({ template = "inside", name = "seeded" })
+check("files written before the command", read(inside.path .. "/seen.txt"), "seeded")
+local over = create({ template = "over", name = "overlaid" })
+check("files written over the scaffold", read(over.path .. "/a.txt"), "new")
 config.setup({})
 
 -- Locations ------------------------------------------------------------------
@@ -226,8 +306,10 @@ check("typed relative", location.typed("./x"), vim.fs.normalize(vim.fn.getcwd())
 check("not typed", location.typed("code"), nil)
 
 config.setup({ project_dirs = { tmp, tmp .. "/does-not-exist" }, zoxide = 0 })
-history.add(tmp .. "/taken", nil, 5)
-history.add(tmp, "pnpm", 5)
+history.add({ location = tmp .. "/taken", template = "go" }, 5)
+history.add({ location = tmp, pm = "pnpm", template = "next" }, 5)
+history.add({ location = tmp, template = "go" }, 5)
+check("history templates, most recent first", history.read().templates, { "go", "next" })
 check("history order + dedupe", history.read().locations, { tmp, tmp .. "/taken" })
 check("history pm", history.read().pm, "pnpm")
 local function names(list)
