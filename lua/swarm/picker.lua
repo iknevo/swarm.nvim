@@ -20,6 +20,7 @@ local dw = vim.fn.strdisplaywidth
 ---@field source fun(query: string): table[] rows
 ---@field on_submit fun(row: table|nil, query: string)
 ---@field on_back fun()|nil
+---@field keys table<string, fun(query: string)>|nil extra keys for this step
 ---@field on_tab fun(row: table|nil, query: string, delta: integer): boolean|nil return true if handled
 
 local S = {} -- { input_buf, input_win, list_buf, list_win, spec, rows, sel, prev_win }
@@ -589,6 +590,17 @@ function M.open(spec)
   elseif M.border() ~= "none" then
     api.nvim_win_set_config(S.input_win, { title = { { " " .. spec.title .. " ", "SwarmTitle" } }, title_pos = "center" })
     api.nvim_win_set_config(S.list_win, { footer = { { footer_text(), "SwarmFooter" } }, footer_pos = "center" })
+  end
+  -- The step's own keys, replacing the previous step's.
+  for _, lhs in ipairs(S.extra_keys or {}) do
+    pcall(vim.keymap.del, { "i", "n" }, lhs, { buffer = S.input_buf })
+  end
+  S.extra_keys = {}
+  for lhs, fn in pairs(spec.keys or {}) do
+    S.extra_keys[#S.extra_keys + 1] = lhs
+    vim.keymap.set({ "i", "n" }, lhs, function()
+      fn(query())
+    end, { buffer = S.input_buf, nowait = true, silent = true })
   end
   local q = spec.query or ""
   api.nvim_buf_set_lines(S.input_buf, 0, -1, false, { q })

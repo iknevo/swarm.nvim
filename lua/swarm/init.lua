@@ -30,66 +30,148 @@ local FOOTER = "<CR> select · <Tab> next group · <BS> back · <Esc> close"
 -- Creating
 ---------------------------------------------------------------------------
 
-local function after_create(p)
-  local ok, err = pcall(project.finish, p)
-  if not ok then
-    vim.notify("swarm: " .. tostring(err), vim.log.levels.ERROR)
-    return
-  end
-  history.add(p.location, p.pm, config.options.history or 5)
-  if config.options.on_created then
-    pcall(config.options.on_created, p)
+local function notify(msg, level)
+  vim.notify("swarm: " .. msg, level or vim.log.levels.INFO)
+end
+
+local function open_project(p)
+  local hook = config.options.on_created
+  if hook then
+    local ok, err = pcall(hook, p)
+    if not ok then
+      notify("on_created failed: " .. tostring(err), vim.log.levels.ERROR)
+    end
   end
   require("swarm.switch").open(p)
 end
 
+-- The commands worked: finish the project, optionally publish it, open it.
+local function after_create(p)
+  local ok, err = pcall(project.finish, p)
+  if not ok then
+    return notify(tostring(err), vim.log.levels.ERROR)
+  end
+  history.add({ location = p.location, pm = p.pm, template = p.template.id }, config.options.history or 5)
+  -- So `z <name>` finds the project right away.
+  local zo = config.options.zoxide
+  if zo and zo ~= 0 and vim.fn.executable("zoxide") == 1 then
+    pcall(vim.system, { "zoxide", "add", p.path })
+  end
+  local publish = project.publish_commands(p)
+  if not publish then
+    return open_project(p)
+  end
+  require("swarm.runner").run({
+    project = p,
+    commands = publish,
+    title = ("Publishing %s to GitHub"):format(p.name),
+    cleanup = false,
+    hold = config.options.runner.hold,
+    on_done = function(result)
+      if result ~= "ok" then
+        notify("the GitHub repository wasn't created; the project itself is fine", vim.log.levels.WARN)
+      end
+      open_project(p)
+    end,
+  })
+end
+
 --- Creates a project without the pickers.
----@param o { template: string|table, variant?: string, location: string, name: string, pm?: string }
-function M.create(o)
+---@param o { template: string|table, variant?: string, location: string, name: string, pm?: string, answers?: table, github?: string|false }
+---@param on_back fun()|nil called when a failed run is sent "back"
+function M.create(o, on_back)
   local t = type(o.template) == "table" and o.template or templates.get(o.template)
   if not t then
-    return vim.notify(("swarm: no template %q"):format(tostring(o.template)), vim.log.levels.ERROR)
+    return notify(("no template %q"):format(tostring(o.template)), vim.log.levels.ERROR)
   end
-  local p = project.new(vim.tbl_extend("force", o, { template = t }))
+  local github = o.github
+  if github == nil then
+    github = config.options.github or false
+  end
+  if github and vim.fn.executable("gh") ~= 1 then
+    notify("gh isn't installed, so no GitHub repository will be created", vim.log.levels.WARN)
+    github = false
+  end
+  local p = project.new(vim.tbl_extend("force", o, { template = t, github = github }))
   if t.uses_pm and not p.pm then
     p.pm = (config.options.package_manager ~= "ask" and config.options.package_manager) or pm.installed()[1]
   end
   local err = project.validate_name(p.name, p.location, t)
   if err then
-    return vim.notify("swarm: " .. err, vim.log.levels.ERROR)
+    return notify(err, vim.log.levels.ERROR)
   end
-  local ok, perr = pcall(project.prepare, p)
+  -- Unsaved buffers are dealt with before anything is created.
+  local unsaved = o.unsaved or require("swarm.switch").preflight()
+  if not unsaved then
+    return
+  end
+  p.discard = unsaved == "discard"
+
+  local ok, cmds = pcall(function()
+    project.prepare(p)
+    return project.commands(p)
+  end)
   if not ok then
-    return vim.notify("swarm: " .. tostring(perr), vim.log.levels.ERROR)
+    return notify(tostring(cmds), vim.log.levels.ERROR)
   end
-  local script = project.script(p)
-  if not script then
+  if #cmds == 0 then
     return after_create(p)
   end
-  require("swarm.runner").run(p, script, function(success)
-    if success then
-      after_create(p)
-    end
-  end)
+  require("swarm.runner").run({
+    project = p,
+    commands = cmds,
+    can_back = on_back ~= nil,
+    hold = config.options.runner.hold,
+    on_done = function(result)
+      if result == "ok" then
+        after_create(p)
+      elseif result == "back" and on_back then
+        on_back()
+      end
+    end,
+  })
 end
 
 ---------------------------------------------------------------------------
 -- Steps
 ---------------------------------------------------------------------------
 
+local function default_name(st)
+  local d = st.template.default_name
+  if type(d) == "function" then
+    d = d(st.answers or {})
+  end
+  return d or "my-project"
+end
+
+-- What each finished step adds to the breadcrumb in the input.
+local CRUMB = {
+  template = function(st)
+    return st.template and st.template.name
+  end,
+  variant = function(st)
+    return st.variant and st.variant.name
+  end,
+  ask = function(st, step)
+    local v = st.answers and st.answers[step.q.key]
+    return v and picker.truncate_left(v, 24)
+  end,
+  pm = function(st)
+    return st.pm
+  end,
+  location = function(st)
+    return st.location and picker.truncate_left(short(st.location), 28)
+  end,
+}
+
 local function crumbs(st)
   local parts = {}
-  if st.template and st.i > 1 then
-    parts[#parts + 1] = st.template.name
-  end
-  if st.variant and st.i > 2 then
-    parts[#parts + 1] = st.variant.name
-  end
-  if st.pm and st.i > 3 and st.template.uses_pm then
-    parts[#parts + 1] = st.pm
-  end
-  if st.location and st.i > 4 then
-    parts[#parts + 1] = picker.truncate_left(short(st.location), 28)
+  for k = 1, (st.i or 1) - 1 do
+    local step = st.plan[k]
+    local c = CRUMB[step.kind] and CRUMB[step.kind](st, step)
+    if c and c ~= "" then
+      parts[#parts + 1] = c
+    end
   end
   return table.concat(parts, " › ")
 end
@@ -112,13 +194,25 @@ function steps.template(st, next_step)
     namew = math.max(namew, dw(it.t.name))
   end
 
+  -- Before you type: the templates you used last, then everything by category.
+  local idle = {}
+  local limit = config.options.recent_templates or 0
+  for _, id in ipairs(history.read().templates) do
+    for _, it in ipairs(items) do
+      if #idle < limit and it.t.id == id and #it.missing == 0 then
+        idle[#idle + 1] = vim.tbl_extend("force", it, { group = "Recent" })
+      end
+    end
+  end
+  vim.list_extend(idle, items)
+
   picker.open({
     title = glyph(0xf135, "") .. (picker.icons() and " " or "") .. "New project",
     placeholder = "Search templates",
     query = st.template_query,
     footer = FOOTER,
     source = function(q)
-      return picker.grouped(picker.fuzzy(items, q), q, function(it, pos)
+      return picker.grouped(picker.fuzzy(q == "" and idle or items, q), q, function(it, pos)
         local t = it.t
         local icon = glyph(t.icon, "•")
         local dim = #it.missing > 0
@@ -150,7 +244,7 @@ function steps.template(st, next_step)
         return
       end
       if st.template ~= it.t then
-        st.variant, st.name = nil, nil
+        st.variant, st.name, st.answers = nil, nil, {}
       end
       st.template = it.t
       st.template_query = q
@@ -389,17 +483,77 @@ function steps.location(st, next_step, prev_step)
   })
 end
 
+-- A question the template asks (its `ask` list): free text into st.answers.
+function steps.ask(st, next_step, prev_step, step)
+  local q = step.q
+  st.answers = st.answers or {}
+  local function check(text)
+    local value = vim.trim(text ~= "" and text or (q.default or ""))
+    if value == "" then
+      return nil, nil
+    end
+    return value, q.validate and q.validate(value) or nil
+  end
+  picker.open({
+    title = st.template.name,
+    placeholder = q.placeholder or q.key,
+    query = st.answers[q.key],
+    crumbs = crumbs(st),
+    footer = "<CR> continue · <BS> back · <Esc> close",
+    source = function(text)
+      local rows = { picker.blank() }
+      if q.hint then
+        rows[#rows + 1] = picker.info({ { "  " .. q.hint, "SwarmMuted" } })
+      end
+      local _, err = check(text)
+      if err then
+        rows[#rows + 1] = picker.info({ { "  " }, { glyph(0xf071, "!") .. "  " .. err, "SwarmError" } })
+      end
+      return rows
+    end,
+    on_submit = function(_, text)
+      local value, err = check(text)
+      if not value or err then
+        return
+      end
+      st.answers[q.key] = value
+      next_step()
+    end,
+    on_back = prev_step,
+  })
+end
+
+local GITHUB = { [false] = "private", private = "public", public = false }
+
 function steps.name(st, next_step, prev_step)
   local t = st.template
+  local fallback = default_name(st)
+  local has_gh = vim.fn.executable("gh") == 1
+  if st.github == nil then
+    st.github = has_gh and config.options.github or false
+  end
   picker.open({
     title = t.name,
-    placeholder = t.default_name,
+    placeholder = fallback,
     query = st.name,
     crumbs = crumbs(st),
-    footer = "<CR> create · <BS> back · <Esc> close",
+    footer = has_gh and "<CR> create · <C-g> GitHub · <BS> back · <Esc> close" or "<CR> create · <BS> back · <Esc> close",
+    keys = has_gh and {
+      ["<C-g>"] = function()
+        st.github = GITHUB[st.github]
+        picker.refresh()
+      end,
+    } or nil,
     source = function(q)
-      local name = q ~= "" and q or t.default_name
-      local p = project.new({ template = t, variant = st.variant, name = name, location = st.location, pm = st.pm })
+      local name = q ~= "" and q or fallback
+      local p = project.new({
+        template = t,
+        variant = st.variant,
+        name = name,
+        location = st.location,
+        pm = st.pm,
+        answers = st.answers,
+      })
       local rows = { picker.blank() }
       rows[#rows + 1] = picker.info({
         { "  " },
@@ -427,10 +581,15 @@ function steps.name(st, next_step, prev_step)
         local what = n > 0 and ("writes %d file%s"):format(n, n == 1 and "" or "s") or "copies the template"
         rows[#rows + 1] = picker.info({ { "  " .. what, "SwarmMuted" } })
       end
+      if st.github then
+        rows[#rows + 1] = picker.info({
+          { "  $ gh repo create " .. name .. " --" .. st.github .. " --source . --push", "SwarmMuted" },
+        })
+      end
       return rows
     end,
     on_submit = function(_, q)
-      local name = q ~= "" and q or t.default_name
+      local name = q ~= "" and q or fallback
       if project.validate_name(name, st.location, t) then
         return
       end
@@ -444,36 +603,48 @@ function steps.name(st, next_step, prev_step)
   })
 end
 
-local ORDER = { "template", "variant", "pm", "location", "name" }
-
-local function skip(name, st)
-  if name == "variant" then
-    return not st.template.variants
+-- The steps for the chosen template, in order. Steps that don't apply are
+-- left out: no variants, a fixed or single package manager, no questions.
+local function plan(st)
+  local list = { { kind = "template" } }
+  local t = st.template
+  if not t then
+    return list
   end
-  if name == "pm" then
-    if not st.template.uses_pm then
-      return true
-    end
+  if t.variants then
+    list[#list + 1] = { kind = "variant" }
+  end
+  for _, q in ipairs(t.ask or {}) do
+    list[#list + 1] = { kind = "ask", q = q }
+  end
+  if t.uses_pm then
     local fixed = config.options.package_manager
+    local installed = pm.installed()
     if fixed ~= "ask" then
       st.pm = fixed
-      return true
-    end
-    local installed = pm.installed()
-    if #installed == 1 then
+    elseif #installed == 1 then
       st.pm = installed[1]
-      return true
+    else
+      list[#list + 1] = { kind = "pm" }
     end
   end
-  return false
+  list[#list + 1] = { kind = "location" }
+  list[#list + 1] = { kind = "name" }
+  return list
 end
 
 local go
-go = function(st, i, dir)
+go = function(st, i)
   if i < 1 then
     return
   end
-  if i > #ORDER then
+  st.plan = plan(st)
+  if i > #st.plan then
+    -- Asked while the name step is still open, so "Cancel" returns to it.
+    local unsaved = require("swarm.switch").preflight()
+    if not unsaved then
+      return
+    end
     picker.close()
     return M.create({
       template = st.template,
@@ -481,37 +652,40 @@ go = function(st, i, dir)
       location = st.location,
       name = st.name,
       pm = st.pm,
-    })
-  end
-  local name = ORDER[i]
-  if skip(name, st) then
-    return go(st, i + dir, dir)
+      answers = st.answers,
+      github = st.github or false,
+      unsaved = unsaved,
+    }, function()
+      -- "Back" after a failed run: the name step, with everything kept.
+      go(st, #plan(st))
+    end)
   end
   st.i = i
-  steps[name](st, function()
-    go(st, i + 1, 1)
+  local step = st.plan[i]
+  steps[step.kind](st, function()
+    go(st, i + 1)
   end, function()
-    go(st, i - 1, -1)
-  end)
+    go(st, i - 1)
+  end, step)
 end
 
 --- Opens the wizard. With a template id, starts at the next step.
 ---@param template_id string|nil
 function M.open(template_id)
-  local st = {}
+  local st = { answers = {} }
   if template_id and template_id ~= "" then
     local t = templates.get(template_id)
     if not t then
-      return vim.notify(("swarm: no template %q"):format(template_id), vim.log.levels.ERROR)
+      return notify(("no template %q"):format(template_id), vim.log.levels.ERROR)
     end
     local missing = templates.missing(t)
     if #missing > 0 then
-      return vim.notify(("swarm: %s needs %s"):format(t.name, table.concat(missing, ", ")), vim.log.levels.WARN)
+      return notify(("%s needs %s"):format(t.name, table.concat(missing, ", ")), vim.log.levels.WARN)
     end
     st.template = t
-    return go(st, 2, 1)
+    return go(st, 2)
   end
-  go(st, 1, 1)
+  go(st, 1)
 end
 
 return M
