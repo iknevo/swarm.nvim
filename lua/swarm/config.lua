@@ -19,8 +19,15 @@ M.defaults = {
   --   "tab":     open it in a new tab with :tcd
   --   function(project) ... end: do it yourself
   open = "restart",
-  -- Run `git init` when the template did not create a repository.
+  -- How many recently used templates to list first (0 to disable).
+  recent_templates = 3,
+  -- Run `git init` when the template did not create a repository and the
+  -- project isn't inside another one.
   git = true,
+  -- Create a GitHub repository for new projects with `gh`:
+  -- false, "private" or "public". This is only the default: <C-g> in the
+  -- name step changes it for one project.
+  github = false,
   -- Write the project path to this file before switching, for a shell wrapper
   -- that cds there after Neovim exits (see README). nil = don't write.
   cwd_file = nil,
@@ -37,7 +44,12 @@ M.defaults = {
     border = nil, -- nil = 'winborder', or "rounded"
   },
   -- The terminal window the project is created in.
-  runner = { width = 0.8, height = 0.75 },
+  runner = {
+    width = 0.8,
+    height = 0.75,
+    -- Keep the output on screen after a successful run until you press <CR>.
+    hold = false,
+  },
   -- Nerd Font icons.
   icons = true,
 }

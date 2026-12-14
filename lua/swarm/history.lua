@@ -8,31 +8,39 @@ end
 function M.read()
   local f = io.open(file(), "r")
   if not f then
-    return { locations = {} }
+    return { locations = {}, templates = {} }
   end
   local text = f:read("*a")
   f:close()
   local ok, data = pcall(vim.json.decode, text)
   if not ok or type(data) ~= "table" then
-    return { locations = {} }
+    return { locations = {}, templates = {} }
   end
   data.locations = type(data.locations) == "table" and data.locations or {}
+  data.templates = type(data.templates) == "table" and data.templates or {}
   return data
 end
 
----@param location string
----@param pm string|nil
----@param limit integer
-function M.add(location, pm, limit)
-  local data = M.read()
-  local list = { location }
-  for _, l in ipairs(data.locations) do
-    if l ~= location and #list < limit then
-      list[#list + 1] = l
+--- Most recent first, without duplicates, at most `limit`.
+local function push(list, value, limit)
+  local out = { value }
+  for _, v in ipairs(list or {}) do
+    if v ~= value and #out < limit then
+      out[#out + 1] = v
     end
   end
-  data.locations = list
-  data.pm = pm or data.pm
+  return out
+end
+
+---@param e { location: string, pm?: string, template?: string }
+---@param limit integer how many locations to keep
+function M.add(e, limit)
+  local data = M.read()
+  data.locations = limit > 0 and push(data.locations, e.location, limit) or {}
+  data.pm = e.pm or data.pm
+  if e.template then
+    data.templates = push(data.templates, e.template, 10)
+  end
   vim.fn.mkdir(vim.fs.dirname(file()), "p")
   local f = io.open(file(), "w")
   if f then

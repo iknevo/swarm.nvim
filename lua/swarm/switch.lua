@@ -38,6 +38,38 @@ local function handle_unsaved()
   return choice == 2
 end
 
+--- Whether opening the project `how` replaces the current session, so
+--- unsaved buffers matter.
+local function replaces_session(how)
+  how = how or config.options.open
+  return type(how) ~= "function" and how ~= "tab"
+end
+
+--- Asked before anything is created, so "Cancel" really cancels.
+---@return "ok"|"discard"|nil nil = cancelled
+function M.preflight(how)
+  if not replaces_session(how) then
+    return "ok"
+  end
+  local mod = modified_buffers()
+  if #mod == 0 then
+    return "ok"
+  end
+  local choice = vim.fn.confirm(
+    ("%d buffer%s unsaved changes, and the new project opens in place of this session."):format(
+      #mod,
+      #mod == 1 and " has" or "s have"
+    ),
+    "&Save all\n&Discard\n&Cancel",
+    1
+  )
+  if choice == 1 then
+    vim.cmd("silent! wall")
+    return #modified_buffers() == 0 and "ok" or nil
+  end
+  return choice == 2 and "discard" or nil
+end
+
 local function write_cwd_file(path)
   local file = config.options.cwd_file
   if not file then
@@ -92,7 +124,8 @@ function M.open(p, how)
   if how == "tab" then
     return tab(p)
   end
-  if not handle_unsaved() then
+  -- `p.discard`: the user already chose to drop unsaved changes (preflight).
+  if not p.discard and not handle_unsaved() then
     vim.notify(("swarm: created %s, staying here"):format(vim.fn.fnamemodify(p.path, ":~")), vim.log.levels.INFO)
     return
   end

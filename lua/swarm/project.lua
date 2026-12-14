@@ -45,7 +45,7 @@ M.substitute = substitute
 ---@field vars table
 ---@field x fun(pkg: string, ...): string[]
 
----@param o { template: table, variant?: string|table, name: string, location: string, pm?: string }
+---@param o { template: table, variant?: string|table, name: string, location: string, pm?: string, answers?: table, github?: string|false }
 ---@return SwarmProject
 function M.new(o)
   local t = o.template
@@ -69,6 +69,10 @@ function M.new(o)
     location = location,
     path = location .. "/" .. o.name,
     pm = o.pm,
+    -- Answers to the template's `ask` questions, by key.
+    answers = o.answers or {},
+    -- "private" / "public" to create a GitHub repository afterwards.
+    github = o.github or false,
     vars = M.vars(o.name),
   }
   p.cwd = t.creates_dir and p.location or p.path
@@ -87,6 +91,60 @@ function M.field(p, key)
   return p.template[key]
 end
 
+--- What each ecosystem accepts as a project name. A template picks one with
+--- `name_rule` (a key here, or its own function returning an error or nil).
+M.NAME_RULES = {
+  npm = function(name)
+    if name:find("%u") then
+      return "npm package names can't contain capital letters"
+    end
+    if name:find("^[._]") then
+      return "npm package names can't start with . or _"
+    end
+    if name:find("[^%l%d%._%-]") then
+      return "npm package names can only contain a-z, 0-9, - . _"
+    end
+    if #name > 214 then
+      return "npm package names can't be longer than 214 characters"
+    end
+  end,
+  cargo = function(name)
+    if name:find("^%d") then
+      return "Crate names can't start with a digit"
+    end
+    if name:find("[^%w_%-]") then
+      return "Crate names can only contain letters, digits, - and _"
+    end
+  end,
+  python = function(name)
+    if name:find("[^%w%._%-]") then
+      return "Python project names can only contain letters, digits, - . _"
+    end
+    if name:find("^[%._%-]") or name:find("[%._%-]$") then
+      return "Python project names must start and end with a letter or digit"
+    end
+  end,
+  go = function(name)
+    if name:find("[^%w%._%-~]") then
+      return "Go module names can only contain letters, digits, - . _ ~"
+    end
+    if name:find("^%.") then
+      return "Go module names can't start with a dot"
+    end
+  end,
+}
+
+local function name_rule(t)
+  local rule = t.name_rule
+  if rule == nil and t.uses_pm then
+    rule = "npm"
+  end
+  if type(rule) == "string" then
+    rule = M.NAME_RULES[rule]
+  end
+  return type(rule) == "function" and rule or nil
+end
+
 ---@param name string
 ---@param location string
 ---@param template table|nil
@@ -98,7 +156,7 @@ function M.validate_name(name, location, template)
   if name == "." or name == ".." then
     return "Not a valid name"
   end
-  if name:find("/", 1, true) then
+  if name:find("[/\\]") then
     return "Names can't contain /"
   end
   if name:find("%s") then
@@ -107,8 +165,10 @@ function M.validate_name(name, location, template)
   if name:sub(1, 1) == "-" then
     return "Names can't start with -"
   end
-  if template and template.uses_pm and name:find("%u") then
-    return "npm package names can't contain capital letters"
+  local rule = template and name_rule(template)
+  local rule_err = rule and rule(name)
+  if rule_err then
+    return rule_err
   end
   local path = M.expand(location) .. "/" .. name
   local stat = uv.fs_stat(path)
@@ -123,11 +183,13 @@ function M.validate_name(name, location, template)
   return nil
 end
 
-local function repo_url(repo)
+--- "user/repo" as a GitHub URL; anything else (a URL, a path) as it is.
+function M.repo_url(repo)
+  repo = vim.trim(repo)
   if repo:find(":") or repo:sub(1, 1) == "/" or repo:sub(1, 1) == "~" then
     return repo
   end
-  return "https://github.com/" .. repo .. ".git"
+  return "https://github.com/" .. repo:gsub("%.git$", "") .. ".git"
 end
 
 --- The commands to run, each an argv list with an optional `cwd` field.
@@ -137,7 +199,8 @@ function M.commands(p)
   local t = p.template
   local list
   if t.repo then
-    list = { { "git", "clone", "--depth", "1", repo_url(t.repo), p.name } }
+    local repo = type(t.repo) == "function" and t.repo(p) or t.repo
+    list = { { "git", "clone", "--depth", "1", M.repo_url(repo), p.name } }
   elseif t.cmd then
     list = type(t.cmd) == "function" and t.cmd(p) or vim.deepcopy(t.cmd)
     if type(list) == "string" then
@@ -167,39 +230,6 @@ function M.display(argv)
     parts[#parts + 1] = a:find("[%s'\"$`\\]") and vim.fn.shellescape(a) or a
   end
   return table.concat(parts, " ")
-end
-
---- A shell script that runs the commands in order, echoing each one first.
----@param p SwarmProject
----@return string|nil
-function M.script(p)
-  local cmds = M.commands(p)
-  if #cmds == 0 then
-    return nil
-  end
-  local q = vim.fn.shellescape
-  local lines = { "set -e" }
-  for _, argv in ipairs(cmds) do
-    lines[#lines + 1] = "cd " .. q(argv.cwd or p.cwd)
-    lines[#lines + 1] = ("printf '\\033[2m$ %%s\\033[0m\\n\\n' %s"):format(q(M.display(argv)))
-    local escaped = {}
-    for i, a in ipairs(argv) do
-      escaped[i] = q(a)
-    end
-    lines[#lines + 1] = table.concat(escaped, " ")
-  end
-  return table.concat(lines, "\n")
-end
-
---- Makes the folders the commands expect. Remembers whether the project
---- folder is new, so a failed run can offer to remove it.
----@param p SwarmProject
-function M.prepare(p)
-  vim.fn.mkdir(p.location, "p")
-  p.existed = uv.fs_stat(p.path) ~= nil
-  if not p.template.creates_dir then
-    vim.fn.mkdir(p.path, "p")
-  end
 end
 
 local function write_file(path, text)
@@ -238,14 +268,9 @@ local function copy_source(src, p)
   end
 end
 
---- Everything after the commands: files, the template's post hook, git init.
----@param p SwarmProject
-function M.finish(p)
+-- The template's own files: a copied `source` folder and `files`.
+local function write_files(p)
   local t = p.template
-  vim.fn.mkdir(p.path, "p")
-  if t.repo then
-    vim.fn.delete(p.path .. "/.git", "rf")
-  end
   if t.source then
     copy_source(t.source, p)
   end
@@ -256,16 +281,80 @@ function M.finish(p)
   for rel, text in pairs(files or {}) do
     write_file(p.path .. "/" .. substitute(rel, p.vars), substitute(text, p.vars))
   end
+end
+
+--- Makes the folders the commands expect. Remembers whether the project
+--- folder is new, so a failed run can offer to remove it.
+---
+--- When the commands run inside the project folder (`creates_dir = false`),
+--- the template's files are written now, so a command like `bun install`
+--- finds them. Otherwise they are written after the commands, on top of
+--- what the scaffolder generated.
+---@param p SwarmProject
+function M.prepare(p)
+  vim.fn.mkdir(p.location, "p")
+  p.existed = uv.fs_stat(p.path) ~= nil
+  if not p.template.creates_dir then
+    vim.fn.mkdir(p.path, "p")
+    write_files(p)
+  end
+end
+
+local function is_dir(path)
+  local s = uv.fs_stat(path)
+  return s ~= nil and s.type == "directory"
+end
+
+--- Whether `path` is inside a git work tree (its own or a parent's).
+function M.in_git_repo(path)
+  if vim.fn.executable("git") ~= 1 then
+    return false
+  end
+  local res = vim.system({ "git", "rev-parse", "--is-inside-work-tree" }, { cwd = path, text = true }):wait()
+  return res.code == 0 and vim.trim(res.stdout or "") == "true"
+end
+
+--- Everything after the commands: files, the template's post hook, git init.
+--- Errors if the commands finished without creating the project folder.
+---@param p SwarmProject
+function M.finish(p)
+  local t = p.template
+  if not is_dir(p.path) then
+    error(("the commands finished, but %s doesn't exist"):format(vim.fn.fnamemodify(p.path, ":~")), 0)
+  end
+  if t.repo then
+    vim.fn.delete(p.path .. "/.git", "rf")
+  end
+  if t.creates_dir then
+    write_files(p)
+  end
   local post = M.field(p, "post")
   if type(post) == "function" then
     post(p)
   end
-  if config.options.git and t.git ~= false and vim.fn.executable("git") == 1 then
-    if not uv.fs_stat(p.path .. "/.git") then
-      vim.system({ "git", "init", "-q" }, { cwd = p.path }):wait()
-    end
+  -- Not inside another repository: that would leave a repo within a repo.
+  if config.options.git and t.git ~= false and vim.fn.executable("git") == 1 and not M.in_git_repo(p.path) then
+    vim.system({ "git", "init", "-q" }, { cwd = p.path }):wait()
   end
   p.open = M.open_file(p)
+end
+
+--- Commands that put the project on GitHub: an initial commit if there is
+--- none yet, then `gh repo create --push`. nil unless asked for.
+---@param p SwarmProject
+---@return table[]|nil
+function M.publish_commands(p)
+  if p.github ~= "private" and p.github ~= "public" then
+    return nil
+  end
+  local cmds = {}
+  local head = vim.system({ "git", "rev-parse", "--verify", "-q", "HEAD" }, { cwd = p.path }):wait()
+  if head.code ~= 0 then
+    cmds[#cmds + 1] = { "git", "add", "-A", cwd = p.path }
+    cmds[#cmds + 1] = { "git", "commit", "-q", "-m", "Initial commit", cwd = p.path }
+  end
+  cmds[#cmds + 1] = { "gh", "repo", "create", p.name, "--" .. p.github, "--source", ".", "--push", cwd = p.path }
+  return cmds
 end
 
 --- The file to open: the first of the template's `open` candidates that exists.

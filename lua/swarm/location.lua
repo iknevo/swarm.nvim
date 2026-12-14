@@ -118,10 +118,19 @@ function M.load()
   return { idle = idle, all = all }
 end
 
---- If the query is a path ("~/x", "/x", "./x"), the location it names.
+-- On Windows, paths may be typed with backslashes and start with a drive.
+local function slashes(query)
+  if vim.fn.has("win32") == 1 then
+    query = query:gsub("\\", "/")
+  end
+  return query
+end
+
+--- If the query is a path ("~/x", "/x", "./x", "C:/x"), the location it names.
 ---@return string|nil
 function M.typed(query)
-  if query:match("^[~/]") or query:match("^%.%.?/") or query == "." or query == ".." then
+  query = slashes(query)
+  if query:match("^[~/]") or query:match("^%.%.?/") or query:match("^%a:/") or query == "." or query == ".." then
     return project.expand(query)
   end
   return nil
@@ -131,6 +140,7 @@ end
 --- "~/code/sa" -> "/home/you/code", "sa"; "~/code/" -> "/home/you/code", "".
 ---@return string|nil dir, string fragment
 function M.browse(query)
+  query = slashes(query)
   if not M.typed(query) then
     return nil, ""
   end
