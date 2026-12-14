@@ -1,0 +1,301 @@
+*swarm.txt*    Start a new project without leaving Neovim
+
+==============================================================================
+CONTENTS                                                      *swarm-contents*
+
+  Introduction ............................. |swarm-introduction|
+  Usage .................................... |swarm-usage|
+  Keys ..................................... |swarm-keys|
+  Templates ................................ |swarm-templates|
+  Configuration ............................ |swarm-config|
+  Writing templates ........................ |swarm-custom-templates|
+  Lua API .................................. |swarm-api|
+  Highlights ............................... |swarm-highlights|
+  Shell integration ........................ |swarm-shell|
+
+==============================================================================
+INTRODUCTION                                      *swarm* *swarm-introduction*
+
+Swarm creates a project from a template. You pick a template, a location and
+a name in a floating window. Swarm runs the template's own scaffolding tool
+in a terminal inside the float, then opens the new project: by default in a
+fresh Neovim (|:restart|), with the project's main file loaded.
+
+Requires Neovim 0.10+. `open = "restart"` needs Neovim 0.12+ and falls back
+to `:cd` on older versions. Run `:checkhealth swarm` to see which templates
+are available on your machine.
+
+==============================================================================
+USAGE                                                 *swarm-usage* *:Swarm*
+
+:Swarm              Open the picker.
+:Swarm {template}   Start with a template already chosen: `:Swarm next`
+
+Swarm sets no keymaps. For example: >lua
+    vim.keymap.set("n", "<leader>fn", "<cmd>Swarm<cr>", { desc = "New Project" })
+<
+The steps, skipped when they don't apply:
+
+  1. Template         Type to filter. Recently used ones come first.
+  2. Variant          E.g. React / Vue / Svelte for Vite.
+  3. Questions        A template's own questions (|swarm-template-ask|).
+  4. Package manager  JavaScript templates, when more than one is installed.
+  5. Location         See |swarm-location|.
+  6. Name             Shows the path and the exact commands that will run.
+
+                                                              *swarm-location*
+The location step lists the current directory, recently used locations, your
+`project_dirs` and zoxide's top directories. Typing searches all of those,
+plus every zoxide directory and the folders inside your `project_dirs`.
+
+A query starting with `~/`, `/` or `./` browses that path: `~/code/` lists
+the folders in `~/code`, and what follows the last `/` filters them. <Tab>
+goes into the highlighted folder, <S-Tab> goes up. A path that doesn't exist
+is offered as "will be created".
+
+                                                                *swarm-github*
+If `gh` is installed, <C-g> in the name step cycles a GitHub repository for
+this project: off, private, public. When on, Swarm makes an initial commit if
+there is none and runs `gh repo create <name> --private --source . --push`.
+
+==============================================================================
+KEYS                                                              *swarm-keys*
+
+In the picker ~
+
+  <CR>                      Select
+  <Down> <C-n> <C-j>        Next
+  <Up> <C-p> <C-k>          Previous
+  <Tab> / <S-Tab>           Next / previous group. In the location step:
+                            into the highlighted folder / up a folder
+  <C-g>                     Name step: GitHub repository off/private/public
+  <BS> on an empty input    Back a step
+  <Esc> <C-c>               Close
+
+While the commands run ~
+
+  <C-q>                     Cancel, and offer to remove the half-made folder
+  b  <BS>                   After a failure: back to the name step
+  q                         After a failure: close
+  <CR>                      With `runner.hold`: continue after a success
+
+==============================================================================
+TEMPLATES                                                    *swarm-templates*
+
+  next             Next.js           create-next-app
+  vite             Vite              create-vite (React, Vue, Svelte, Solid,
+                                     Preact, Lit, Qwik, Vanilla)
+  sveltekit        SvelteKit         sv create
+  astro            Astro             create-astro
+  react-router     React Router      create-react-router
+  tanstack-start   TanStack Start    @tanstack/cli create
+  nuxt             Nuxt              create-nuxt
+  t3               T3 App            create-t3-app
+  hono             Hono              create-hono
+  nest             NestJS            @nestjs/cli new
+  fastapi          FastAPI           uv init, uv add fastapi, main.py
+  expo             Expo              create-expo-app
+  tauri            Tauri             create-tauri-app
+  ratatui          Ratatui           cargo new, cargo add ratatui, main.rs
+  rust             Rust              cargo new [--lib]
+  go               Go                go mod init, main.go
+  python           Python            uv init [--package | --lib]
+  nvim-plugin      Neovim plugin     plugin/, lua/, health, tests, README
+  slidev           Slidev            package.json, slides.md, install
+  github           From GitHub       clone a repository as a fresh project
+  empty            Empty             a folder with a README
+
+JavaScript tools run through your package manager's runner (`bunx`,
+`pnpm dlx`, `npx -y`), so nothing needs to be installed globally.
+
+==============================================================================
+CONFIGURATION                                         *swarm-config* *swarm.setup()*
+
+Calling `setup()` is optional. These are the defaults: >lua
+
+    require("swarm").setup({
+      -- Offered as locations (only the ones that exist).
+      project_dirs = { "~/code", "~/projects", "~/dev", "~/src" },
+      -- Zoxide directories listed before you type; all are searched once
+      -- you do. 0 or false leaves zoxide out, and new projects are then
+      -- not added to it either.
+      zoxide = 8,
+      -- Include dot folders from zoxide and when browsing.
+      show_hidden = false,
+      -- How many recently used locations to remember.
+      history = 5,
+      -- How many recently used templates to list first (0 to disable).
+      recent_templates = 3,
+      -- "ask", or always one of "bun", "pnpm", "npm", "yarn".
+      package_manager = "ask",
+      -- "restart", "cd", "tab", or function(project) ... end
+      open = "restart",
+      -- git init when the template made no repository and the project is
+      -- not inside another one.
+      git = true,
+      -- Default for a GitHub repository: false, "private" or "public".
+      github = false,
+      -- Write the project path here before switching (|swarm-shell|).
+      cwd_file = nil,
+      -- Templates to add, or fields to change on built-in ones (by id).
+      templates = {},
+      -- Built-in template ids to hide.
+      disable = {},
+      -- Called after the project is created, before switching to it.
+      on_created = nil,
+      window = { width = 72, height = 16, border = nil },
+      runner = { width = 0.8, height = 0.75, hold = false },
+      icons = true,
+    })
+<
+                                                                  *swarm-open*
+`open` decides how the new project is opened:
+
+  "restart"   A fresh Neovim in the project, through |:restart|. Unsaved
+              buffers are asked about before anything is created.
+  "cd"        Wipe all buffers and `:cd` into the project.
+  "tab"       A new tab with `:tcd`; your current work stays.
+  function    Called with the project (|swarm-project|).
+
+`window.width` and `runner.width`/`height` are columns/rows, or a fraction of
+the editor if <= 1. `window.height` is the maximum number of list rows.
+`window.border` follows 'winborder' when nil.
+
+==============================================================================
+WRITING TEMPLATES                                     *swarm-custom-templates*
+
+Entries in `templates` with the `id` of a built-in template are merged onto
+it; other ids add a template. >lua
+
+    templates = {
+      -- Answer Next.js's prompts up front.
+      { id = "next", args = { "--ts", "--tailwind", "--app", "--yes" } },
+
+      -- A new template.
+      {
+        id = "elysia",
+        name = "Elysia",
+        category = "Backend",
+        uses_pm = true,
+        cmd = function(p)
+          return p.x("create-elysia@latest", p.name)
+        end,
+        open = { "src/index.ts" },
+      },
+    }
+<
+Fields ~
+                                                       *swarm-template-fields*
+  id, name       Required.
+  category       Group in the picker. Default "Other".
+  icon           Nerd Font codepoint (number) or a string.
+  color          "#rrggbb" or a highlight group, for the icon.
+  desc           Shown next to the name.
+  cmd            An argv list, a list of argv lists, a shell string, or
+                 function(p) returning one. Each argv may have a `cwd`.
+  files          { [path] = text } or function(p) returning that.
+  source         A local folder to copy.
+  repo           "user/repo", a git URL, or function(p) returning one.
+  variants       { { id, name, desc?, icon?, color?, open?, args?, files? } }
+  ask            Questions (|swarm-template-ask|).
+  uses_pm        Ask for a package manager; sets `p.pm`.
+  requires       Executables the template needs: { "cargo" }
+  creates_dir    Whether the command creates the project folder itself.
+                 Default: true with `cmd` or `repo`, else false.
+  name_rule      "npm", "cargo", "python", "go", or function(name) returning
+                 an error message or nil. Default "npm" with `uses_pm`.
+  default_name   A string, or function(answers) returning one.
+  open           File, or list of candidates, to open (first that exists).
+  args           Extra arguments for the first command.
+  post           function(p), run after the commands and files.
+  git            false to skip `git init`.
+
+`{{name}}`, `{{module}}`, `{{snake}}` and `{{pascal}}` are replaced in file
+names, file contents, `open` and static commands. For `my-thing.nvim` they
+are `my-thing.nvim`, `my-thing`, `my_thing` and `MyThing`.
+
+When the command creates the folder, `files` and `source` are written after
+it, on top of what it generated. Otherwise Swarm makes the folder and writes
+them first, so a command like `bun install` finds its `package.json`.
+
+                                                          *swarm-template-ask*
+`ask` is a list of questions answered before the location step: >lua
+    ask = {
+      {
+        key = "route",                    -- p.answers.route
+        placeholder = "api.example.com/*",
+        hint = "Where the worker is served.",
+        default = nil,
+        validate = function(value)        -- an error message, or nil
+          if not value:find("/") then return "Needs a path" end
+        end,
+      },
+    }
+<
+                                                               *swarm-project*
+The project passed to `cmd`, `files`, `post`, `open` and `on_created`:
+
+  p.name       Project name.
+  p.location   Folder it is created in.
+  p.path       `p.location .. "/" .. p.name`
+  p.cwd        Where the first command runs.
+  p.pm         Package manager, with `uses_pm`.
+  p.variant    Id of the chosen variant.
+  p.answers    Answers to `ask`, by key.
+  p.github     false, "private" or "public".
+  p.template   The template.
+  p.vars       The placeholder values.
+  p.open       Resolved file to open (after creation).
+  p.x(pkg, …)  argv for running a package: `p.x("create-vite@latest", p.name)`
+               gives { "bunx", "create-vite@latest", "my-app" } for bun.
+
+==============================================================================
+LUA API                                                            *swarm-api*
+
+swarm.setup({opts})                                          See |swarm-config|.
+
+swarm.open({template})                                          *swarm.open()*
+    Open the picker. With a template id, start after the template step.
+
+swarm.create({opts})                                          *swarm.create()*
+    Create a project without the picker. Commands still run in the float.
+    {opts}: `template` (id or table), `location`, `name`, and optionally
+    `variant`, `pm`, `answers`, `github`. >lua
+        require("swarm").create({
+          template = "vite", variant = "react-ts", pm = "bun",
+          location = "~/code", name = "my-app",
+        })
+<
+==============================================================================
+HIGHLIGHTS                                                  *swarm-highlights*
+
+All are defined with `default = true`, so your own definitions win.
+
+  SwarmNormal        Float text            SwarmCategory   Group headers
+  SwarmBorder        Float border          SwarmSelected   Selected row
+  SwarmTitle         Float title           SwarmMatch      Fuzzy match
+  SwarmFooter        Key hints             SwarmMuted      Descriptions
+  SwarmPrompt        Input icon            SwarmPath       Paths, folders
+  SwarmPlaceholder   Input placeholder     SwarmError      Errors
+  SwarmCrumb         Choices so far        SwarmWarn       Warnings
+  SwarmIcon          Icons without color   SwarmOk         Success
+  SwarmIcon_{id}     A template's icon, e.g. SwarmIcon_vite
+
+==============================================================================
+SHELL INTEGRATION                                                *swarm-shell*
+
+Neovim can't change the directory of the shell it was started from. To land
+in the project when Neovim exits, set `cwd_file` and wrap `nvim`: >lua
+    cwd_file = "~/.cache/nvim/swarm-cwd",
+<  >sh
+    nv() {
+      nvim "$@"
+      local f=~/.cache/nvim/swarm-cwd
+      if [ -f "$f" ]; then
+        cd "$(cat "$f")" && rm -f "$f"
+      fi
+    }
+<
+New projects are also added to zoxide, so `z my-app` works from any shell.
+
+ vim:tw=78:ts=8:ft=help:norl:

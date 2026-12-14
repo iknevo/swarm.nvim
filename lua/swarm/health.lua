@@ -16,11 +16,16 @@ function M.check()
       h.warn('open = "restart" needs Neovim 0.12 (:restart); falling back to "cd"')
     end
   end
-  for _, exe in ipairs({ "git", "zoxide" }) do
-    if vim.fn.executable(exe) == 1 then
-      h.ok(exe .. " found")
+  local optional = {
+    { "git", "projects won't get `git init`" },
+    { "zoxide", "no zoxide locations" },
+    { "gh", "no GitHub repositories (<C-g> in the name step)" },
+  }
+  for _, tool in ipairs(optional) do
+    if vim.fn.executable(tool[1]) == 1 then
+      h.ok(tool[1] .. " found")
     else
-      h.warn(exe .. " not found" .. (exe == "git" and ": projects won't get `git init`" or ": no zoxide locations"))
+      h.warn(("%s not found: %s"):format(tool[1], tool[2]))
     end
   end
   local pms = require("swarm.pm").installed()
