@@ -214,6 +214,16 @@ if vim.fn.executable("git") == 1 then
   check("clone starts with no history", log.code ~= 0 or vim.trim(log.stdout) == "", true)
 end
 
+-- A template with its own location skips the location step -----------------
+setup({ templates = { { id = "fixed", name = "Fixed", location = tmp .. "/fixed-home", files = { ["f.txt"] = "x" } } } })
+swarm.open("fixed")
+check("fixed location: straight to the name step", { has("Current directory"), has(vim.fn.fnamemodify(tmp, ":~") .. "/fixed-home/my-project") }, { false, true })
+press("<BS>")
+check("back from there goes to the templates", has("Fixed"), true)
+press("<Esc>")
+swarm.create({ template = "fixed", name = "pinned" })
+check("create() uses the fixed location", read(tmp .. "/fixed-home/pinned/f.txt"), "x")
+
 -- Commands in the terminal ---------------------------------------------------
 setup()
 swarm.create({ template = "ok-cmd", location = tmp, name = "ran" })

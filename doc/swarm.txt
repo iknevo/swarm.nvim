@@ -91,12 +91,19 @@ TEMPLATES                                                    *swarm-templates*
   tanstack-start   TanStack Start    @tanstack/cli create
   nuxt             Nuxt              create-nuxt
   t3               T3 App            create-t3-app
+  next-shadcn      Next.js + shadcn  shadcn create --template next
+  turborepo        Turborepo         create-turbo
+  three-gsap       Three.js + GSAP   create-vite, three, gsap, a scene
   hono             Hono              create-hono
   nest             NestJS            @nestjs/cli new
   fastapi          FastAPI           uv init, uv add fastapi, main.py
+  opentui          OpenTUI           create-tui (Core, React, Solid)
+  flutter          Flutter           flutter create
   expo             Expo              create-expo-app
   tauri            Tauri             create-tauri-app
   ratatui          Ratatui           cargo new, cargo add ratatui, main.rs
+  bun              Bun               bun init (Blank, React, React + Tailwind,
+                                     React + shadcn/ui)
   rust             Rust              cargo new [--lib]
   go               Go                go mod init, main.go
   python           Python            uv init [--package | --lib]
@@ -202,8 +209,11 @@ Fields ~
   requires       Executables the template needs: { "cargo" }
   creates_dir    Whether the command creates the project folder itself.
                  Default: true with `cmd` or `repo`, else false.
-  name_rule      "npm", "cargo", "python", "go", or function(name) returning
-                 an error message or nil. Default "npm" with `uses_pm`.
+  name_rule      "npm", "cargo", "python", "go", "dart", or function(name)
+                 returning an error message or nil. Default "npm" with
+                 `uses_pm`.
+  location       A fixed folder for this template's projects, or
+                 function(answers) returning one. Skips the location step.
   default_name   A string, or function(answers) returning one.
   open           File, or list of candidates, to open (first that exists).
   args           Extra arguments for the first command.
@@ -248,6 +258,9 @@ The project passed to `cmd`, `files`, `post`, `open` and `on_created`:
   p.open       Resolved file to open (after creation).
   p.x(pkg, …)  argv for running a package: `p.x("create-vite@latest", p.name)`
                gives { "bunx", "create-vite@latest", "my-app" } for bun.
+  p.add(pkgs, dev)
+               argv that adds dependencies inside the project:
+               `p.add({ "three" })` gives { "bun", "add", "three" }.
 
 ==============================================================================
 LUA API                                                            *swarm-api*

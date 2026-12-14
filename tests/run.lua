@@ -76,9 +76,10 @@ for _, t in ipairs(templates.list()) do
 end
 check("builtin ids", ids, {
   "next", "vite", "sveltekit", "astro", "react-router", "tanstack-start", "nuxt", "t3",
+  "next-shadcn", "turborepo", "three-gsap",
   "hono", "nest", "fastapi",
-  "expo", "tauri", "ratatui",
-  "rust", "go", "python",
+  "opentui", "flutter", "expo", "tauri", "ratatui",
+  "bun", "rust", "go", "python",
   "nvim-plugin",
   "slidev", "github", "empty",
 })
@@ -105,7 +106,15 @@ ids = {}
 for _, t in ipairs(list) do
   ids[#ids + 1] = t.id
 end
-check("disable + add, grouped by category", { ids[1], ids[2], ids[3], ids[4], ids[8], ids[9] }, { "next", "vite", "sveltekit", "react-router", "mine", "hono" })
+local function index_of(id)
+  for i, v in ipairs(ids) do
+    if v == id then
+      return i
+    end
+  end
+end
+-- "mine" is in Web: after the built-in Web templates, before Backend.
+check("user template grouped with its category", index_of("mine") == index_of("hono") - 1 and index_of("three-gsap") == index_of("mine") - 1, true)
 check("disabled are gone", vim.tbl_contains(ids, "nest") or vim.tbl_contains(ids, "astro"), false)
 check("override merges onto builtin", templates.get("next").args, { "--yes" })
 check("override keeps builtin fields", templates.get("next").name, "Next.js")
@@ -113,6 +122,11 @@ check("invalid template warns", warned ~= nil and warned:find("broken", 1, true)
 
 config.setup({ templates = { solo = { name = "Solo", files = { ["a"] = "" } } } })
 check("templates as a map", templates.get("solo").name, "Solo")
+check("no fixed location", templates.location(templates.get("solo")), nil)
+check("fixed location", templates.location({ location = "~/themes/" }), vim.fs.normalize(vim.env.HOME) .. "/themes")
+check("fixed location from answers", templates.location({ location = function(a)
+  return "/srv/" .. a.k
+end }, { k = "x" }), "/srv/x")
 config.setup({})
 
 -- Names ----------------------------------------------------------------------
@@ -140,6 +154,9 @@ check("cargo digit", project.validate_name("9lives", tmp, templates.get("rust"))
 check("cargo dot", project.validate_name("a.b", tmp, templates.get("rust")), "Crate names can only contain letters, digits, - and _")
 check("python edge", project.validate_name("pkg-", tmp, templates.get("python")), "Python project names must start and end with a letter or digit")
 check("python ok", project.validate_name("my_pkg.core", tmp, templates.get("fastapi")), nil)
+check("dart dash", project.validate_name("my-app", tmp, templates.get("flutter")), "Dart package names use lowercase letters, digits and _ (my_app)")
+check("dart reserved", project.validate_name("class", tmp, templates.get("flutter")), '"class" is reserved in Dart')
+check("dart ok", project.validate_name("my_app2", tmp, templates.get("flutter")), nil)
 check("go characters", project.validate_name("a+b", tmp, templates.get("go")), "Go module names can only contain letters, digits, - . _ ~")
 check("no rule for plain templates", project.validate_name("Any.Name_1", tmp, templates.get("empty")), nil)
 config.setup({ templates = { { id = "strict", name = "S", files = {}, name_rule = function(n)
@@ -157,6 +174,9 @@ check("expand root", project.expand("/"), "/")
 check("pm runner bun", pm.x("bun", "create-x@latest", "a"), { "bunx", "create-x@latest", "a" })
 check("pm runner pnpm", pm.x("pnpm", "create-x"), { "pnpm", "dlx", "create-x" })
 check("pm runner npm", pm.x("npm", "create-x"), { "npx", "-y", "create-x" })
+check("pm add bun dev", pm.add("bun", { "a", "b" }, true), { "bun", "add", "--dev", "a", "b" })
+check("pm add npm", pm.add("npm", { "a" }), { "npm", "install", "a" })
+check("pm add pnpm dev", pm.add("pnpm", { "a" }, true), { "pnpm", "add", "-D", "a" })
 
 local function cmds(o)
   local t = templates.get(o.template)
@@ -173,6 +193,21 @@ check("rust lib", cmds({ template = "rust", name = "c", variant = "lib" }), { { 
 check("python package", cmds({ template = "python", name = "p", variant = "package" }), { { "uv", "init", "p", "--package" } })
 check("python app", cmds({ template = "python", name = "p", variant = "app" }), { { "uv", "init", "p" } })
 check("files-only has no commands", cmds({ template = "empty", name = "e" }), {})
+check("opentui", cmds({ template = "opentui", name = "t", variant = "solid" }), {
+  { "bunx", "create-tui@latest", "t", "--template", "solid" },
+})
+check("turborepo", cmds({ template = "turborepo", name = "m", pm = "pnpm" }), {
+  { "pnpm", "dlx", "create-turbo@latest", "m", "--package-manager", "pnpm" },
+})
+check("next-shadcn", cmds({ template = "next-shadcn", name = "s", pm = "bun" })[1], {
+  "bunx", "shadcn@latest", "create", "--template", "next", "--name", "s", "--no-monorepo",
+})
+local tg = cmds({ template = "three-gsap", name = "g", pm = "npm" })
+check("three-gsap adds deps in the project", { tg[2][2], tg[2][3], tg[2].cwd, tg[3][3] }, { "install", "three", "/tmp/loc/g", "-D" })
+check("bun blank", cmds({ template = "bun", name = "b", variant = "blank" }), { { "bun", "init", "--yes", "b" } })
+check("bun react", cmds({ template = "bun", name = "b", variant = "react" })[1][4], "--react")
+check("bun shadcn", cmds({ template = "bun", name = "b", variant = "shadcn" })[1][4], "--react=shadcn")
+check("flutter", cmds({ template = "flutter", name = "my_app" }), { { "flutter", "create", "my_app" } })
 
 config.setup({ templates = { { id = "next", args = { "--yes", "--src-dir" } } } })
 check("args appended", cmds({ template = "next", name = "app", pm = "npm" })[1], {

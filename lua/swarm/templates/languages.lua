@@ -1,5 +1,33 @@
 return {
   {
+    id = "bun",
+    name = "Bun",
+    category = "Languages",
+    icon = 0xf06e6,
+    color = "#f9f1e1",
+    desc = "bun init: scripts, CLIs, React apps",
+    requires = { "bun" },
+    name_rule = "npm",
+    default_name = "my-app",
+    variants = {
+      { id = "blank", name = "Blank", desc = "TypeScript, index.ts", open = { "index.ts" } },
+      { id = "react", name = "React", desc = "bun init --react", icon = 0xe7ba, color = "#61dafb" },
+      { id = "tailwind", name = "React + Tailwind", desc = "bun init --react=tailwind", icon = 0xe7ba, color = "#38bdf8" },
+      { id = "shadcn", name = "React + shadcn/ui", desc = "bun init --react=shadcn", icon = 0xe7ba },
+    },
+    cmd = function(p)
+      local argv = { "bun", "init", "--yes" }
+      if p.variant == "react" then
+        argv[#argv + 1] = "--react"
+      elseif p.variant ~= "blank" then
+        argv[#argv + 1] = "--react=" .. p.variant
+      end
+      argv[#argv + 1] = p.name
+      return argv
+    end,
+    open = { "src/App.tsx", "src/index.tsx", "src/index.ts", "index.ts" },
+  },
+  {
     id = "rust",
     name = "Rust",
     category = "Languages",

@@ -1,5 +1,40 @@
 return {
   {
+    id = "opentui",
+    name = "OpenTUI",
+    category = "Apps",
+    icon = 0xf120,
+    color = "#f9f1a5",
+    desc = "Terminal UI in TypeScript (Bun)",
+    requires = { "bun" },
+    name_rule = "npm",
+    default_name = "my-tui",
+    variants = {
+      { id = "core", name = "Core", desc = "The imperative API", icon = 0xf06e6, color = "#3178c6" },
+      { id = "react", name = "React", desc = "@opentui/react", icon = 0xe7ba, color = "#61dafb" },
+      { id = "solid", name = "Solid", desc = "@opentui/solid", color = "#4f88c6" },
+    },
+    cmd = function(p)
+      return { "bunx", "create-tui@latest", p.name, "--template", p.variant }
+    end,
+    open = { "src/index.tsx", "src/index.ts", "index.tsx", "index.ts" },
+  },
+  {
+    id = "flutter",
+    name = "Flutter",
+    category = "Apps",
+    icon = 0xe798,
+    color = "#02569b",
+    desc = "flutter create: mobile, desktop and web",
+    requires = { "flutter" },
+    name_rule = "dart",
+    default_name = "my_app",
+    cmd = function(p)
+      return { "flutter", "create", p.name }
+    end,
+    open = "lib/main.dart",
+  },
+  {
     id = "expo",
     name = "Expo",
     category = "Apps",

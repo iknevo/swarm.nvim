@@ -8,7 +8,7 @@ Start a new project without leaving Neovim. Pick a template, a location and a na
 
 - Neovim 0.10+. Neovim 0.12+ is needed for the default `open = "restart"` (it uses `:restart`); older versions fall back to `:cd`.
 - A [Nerd Font](https://www.nerdfonts.com/) for icons (or set `icons = false`)
-- The tools for the templates you use: `bun`/`pnpm`/`npm`/`yarn` for JavaScript, `cargo`, `go`, `uv`. Templates whose tools are missing are shown dimmed.
+- The tools for the templates you use: `bun`/`pnpm`/`npm`/`yarn` for JavaScript, `cargo`, `go`, `uv`, `flutter`. Templates whose tools are missing are shown dimmed.
 - Optional: `git` (initializes the repository), `zoxide` (more locations to pick from), `gh` (create a GitHub repository)
 
 Developed and tested on Linux. Nothing in it needs a Unix shell, so it should work on macOS and Windows, but Windows is untested.
@@ -94,12 +94,18 @@ When the commands finish, Swarm writes any template files, runs `git init` if th
 | TanStack Start | `tanstack-start` | `@tanstack/cli create <name> --package-manager <pm>` |
 | Nuxt | `nuxt` | `create-nuxt@latest <name> --packageManager=<pm>` |
 | T3 App | `t3` | `create-t3-app@latest <name>` |
+| Next.js + shadcn/ui | `next-shadcn` | `shadcn@latest create --template next --name <name> --no-monorepo` |
+| Turborepo | `turborepo` | `create-turbo@latest <name> --package-manager <pm>` |
+| Three.js + GSAP | `three-gsap` | `create-vite` (vanilla TS), adds `three` and `gsap`, and a scroll-driven scene in `src/main.ts` |
 | Hono | `hono` | `create-hono@latest <name> --pm <pm> --install` |
 | NestJS | `nest` | `@nestjs/cli new <name> --package-manager <pm>` |
 | FastAPI | `fastapi` | `uv init <name>`, `uv add "fastapi[standard]"` and a `main.py` |
+| OpenTUI | `opentui` | `bunx create-tui@latest <name> --template <variant>`. Variants: Core, React, Solid |
+| Flutter | `flutter` | `flutter create <name>` |
 | Expo | `expo` | `create-expo-app@latest <name>` |
 | Tauri | `tauri` | `create-tauri-app@latest <name> --manager <pm>`, then `<pm> install` |
 | Ratatui | `ratatui` | `cargo new <name>`, `cargo add ratatui` and a `main.rs` that draws a window |
+| Bun | `bun` | `bun init --yes <name>`. Variants: Blank, React, React + Tailwind, React + shadcn/ui |
 | Rust | `rust` | `cargo new <name> [--lib]` |
 | Go | `go` | `go mod init <name>` and a `main.go` |
 | Python | `python` | `uv init <name> [--package \| --lib]` |
@@ -174,8 +180,9 @@ disable = { "astro" },
 ```lua
 templates = {
   -- Run a command. `p` is the project: p.name, p.path, p.location, p.pm,
-  -- p.variant, p.answers, and p.x(pkg, ...) builds the runner command for
-  -- the package manager.
+  -- p.variant, p.answers. p.x(pkg, ...) builds the runner command for the
+  -- package manager, and p.add({ "pkg" }, dev) the command that adds
+  -- dependencies inside the project.
   {
     id = "elysia",
     name = "Elysia",
@@ -225,6 +232,16 @@ templates = {
 
   -- Clone a repository (its history is dropped and a fresh repo is created).
   { id = "starter", name = "My starter", repo = "you/starter", open = "src/index.ts" },
+
+  -- Always in the same folder: no location step.
+  {
+    id = "note",
+    name = "Note",
+    location = "~/notes",
+    git = false,
+    files = { ["{{name}}.md"] = "# {{name}}\n" },
+    open = "{{name}}.md",
+  },
 },
 ```
 
@@ -244,7 +261,8 @@ The template fields are:
 | `uses_pm` | Ask for a package manager and set `p.pm` |
 | `requires` | Executables the template needs, e.g. `{ "cargo" }` |
 | `creates_dir` | Whether the command creates the project folder itself. Defaults to true when there's a `cmd` or `repo`, false otherwise |
-| `name_rule` | `"npm"`, `"cargo"`, `"python"`, `"go"`, or `function(name)` returning an error message or nil. Defaults to `"npm"` when `uses_pm` is set |
+| `name_rule` | `"npm"`, `"cargo"`, `"python"`, `"go"`, `"dart"`, or `function(name)` returning an error message or nil. Defaults to `"npm"` when `uses_pm` is set |
+| `location` | A fixed folder for this template's projects, e.g. `"~/.config/omarchy/themes"`, or `function(answers)` returning one. Skips the location step |
 | `default_name` | Suggested name, or `function(answers)` returning one |
 | `open` | File, or list of candidate files, to open afterwards (the first that exists) |
 | `args` | Extra arguments for the first command |
